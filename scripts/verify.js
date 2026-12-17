@@ -50,11 +50,11 @@ check('publish github 369isme/TempMail',
   pkg.build.publish.provider === 'github' && pkg.build.publish.owner === '369isme' &&
   pkg.build.publish.repo === 'TempMail' && pkg.build.publish.releaseType === 'release');
 check('artifactName installer berversi', pkg.build.win.artifactName === 'TempMail-Setup-${version}.${ext}');
-check('versi konsisten 1.0.3', pkg.version === '1.0.3' && app.includes("APP_VERSION = '1.0.3'") && main.includes("APP_VERSION = '1.0.3'"));
+check('versi konsisten 1.0.4', pkg.version === '1.0.4' && app.includes("APP_VERSION = '1.0.4'") && main.includes("APP_VERSION = '1.0.4'"));
 
 const manifest = read('android/AndroidManifest.xml');
 check('manifest: package/versionCode/izin update',
-  manifest.includes('package="id.tempmail.app"') && manifest.includes('android:versionCode="4"') &&
+  manifest.includes('package="id.tempmail.app"') && manifest.includes('android:versionCode="5"') &&
   manifest.includes('REQUEST_INSTALL_PACKAGES') && manifest.includes('POST_NOTIFICATIONS'));
 
 check('login akun email+password (Supabase Auth REST)',
