@@ -1,0 +1,73 @@
+{
+  "author": "369isme",
+  "build": {
+    "appId": "id.tempmail.app",
+    "copyright": "Copyright \u00a9 TempMail",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "www/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "oneClick": false,
+      "shortcutName": "Temp Mail",
+      "installerLanguages": [
+        "id_ID",
+        "en_US"
+      ]
+    },
+    "productName": "TempMail",
+    "publish": {
+      "owner": "369isme",
+      "provider": "github",
+      "releaseType": "release",
+      "repo": "TempMail"
+    },
+    "win": {
+      "artifactName": "TempMail-Setup-${version}.${ext}",
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        }
+      ]
+    },
+    "electronLanguages": [
+      "en-US",
+      "id"
+    ],
+    "compression": "maximum",
+    "afterPack": "scripts/after-pack.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "description": "Temp Mail - email addresses that stay saved, grouped in folders, with one-tap verification codes. Windows and Android.",
+  "devDependencies": {
+    "electron": "^34.5.0",
+    "electron-builder": "^25.1.8",
+    "resedit": "^1.7.2"
+  },
+  "license": "MIT",
+  "main": "main.js",
+  "name": "temp-mail",
+  "private": true,
+  "scripts": {
+    "build:win": "electron-builder --win --x64",
+    "start": "electron .",
+    "verify": "node scripts/verify.js"
+  },
+  "version": "1.0.1"
+}
