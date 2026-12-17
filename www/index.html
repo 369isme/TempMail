@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Temp Mail</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src https://api.mail.tm https://api.mail.gw https://api.github.com https://cwavsrbayepsydttfgpy.supabase.co https://corsproxy.io https://api.allorigins.win https://api.codetabs.com; frame-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="" class="brand-icon">
+      <div class="brand-text">
+        <div class="brand-name">Temp Mail</div>
+        <div class="brand-sub">Tersimpan aman, tidak hilang sendiri</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="net-status" class="net-status" title="Status koneksi ke server email"></span>
+      <button id="btn-sync" class="btn btn-ghost" title="Sinkronkan alamat, folder, dan email ke akunmu">⇅ Sinkronkan</button>
+      <button id="btn-check-all" class="btn btn-ghost" title="Cek semua alamat tersimpan supaya tetap aktif di server">⟳ Cek Semua</button>
+      <button id="btn-backup" class="btn btn-ghost" title="Ekspor / impor cadangan alamat dan email">⛁ Cadangan</button>
+      <button id="btn-update" class="btn btn-ghost btn-update" title="Cek pembaruan aplikasi">⟳ Cek Pembaruan · v1.0.1</button>
+    </div>
+  </header>
+
+  <div id="update-bar" class="hidden">
+    <span id="update-status-text"></span>
+    <div id="update-progress" class="update-progress hidden"><div id="update-progress-fill"></div></div>
+  </div>
+
+  <main id="layout">
+    <!-- Sidebar: alamat tersimpan -->
+    <aside id="sidebar">
+      <div class="side-head">
+        <h2>Alamat Tersimpan</h2>
+        <span id="inbox-count" class="count-pill">0</span>
+      </div>
+      <p class="side-note">Alamat dan emailmu tersimpan di aplikasi ini dan <b>tidak hilang sendiri</b>. Hanya hilang kalau kamu menghapusnya. Kelompokkan alamat ke folder, misalnya folder <b>X</b> untuk alamat yang pernah dipakai login di X.</p>
+      <input id="address-search" type="search" placeholder="Cari alamat / catatan…" autocomplete="off">
+      <div id="folder-list" class="folder-list"></div>
+      <div class="side-buttons">
+        <button id="btn-new-inbox" class="btn btn-primary btn-block">＋ Buat Alamat Baru</button>
+        <button id="btn-new-folder" class="btn btn-ghost btn-block">▤ Buat Folder Baru</button>
+      </div>
+      <div class="account-box">
+        <div class="account-email" id="account-email">Belum masuk</div>
+        <div class="account-sync" id="sync-status">Sinkron akun belum jalan</div>
+        <div class="account-actions">
+          <button id="btn-sync-side" class="btn btn-ghost small-btn">⇅ Sinkronkan</button>
+          <button id="btn-logout" class="btn btn-ghost small-btn">Keluar</button>
+        </div>
+      </div>
+      <div class="side-foot">
+        <label id="tray-toggle-wrap" class="switch-wrap tray-toggle-wrap" title="Aplikasi tetap berjalan di latar (system tray) mengecek email">
+          <input type="checkbox" id="tray-toggle">
+          <span class="switch"></span>
+          <span class="switch-label">Jalankan di latar (tray)</span>
+        </label>
+        <button id="btn-about" class="link-btn">Cara kerja &amp; keamanan</button>
+        <div class="muted small">Layanan email oleh <button class="link-btn" data-ext="https://mail.tm">Mail.tm</button> &amp; <button class="link-btn" data-ext="https://mail.gw">Mail.gw</button></div>
+      </div>
+    </aside>
+
+    <!-- Tengah: alamat aktif + daftar email -->
+    <section id="center">
+      <div id="address-card">
+        <div class="addr-label">Alamat emailmu</div>
+        <div class="addr-row">
+          <div id="active-address" class="addr-text">Belum ada alamat</div>
+          <button id="btn-copy-address" class="btn btn-teal" disabled>Salin</button>
+        </div>
+        <div class="addr-meta">
+          <span id="active-provider" class="meta-chip"></span>
+          <span id="active-status" class="meta-chip"></span>
+          <span id="last-checked" class="meta-chip muted"></span>
+        </div>
+        <div class="addr-actions">
+          <button id="btn-refresh" class="btn btn-ghost" disabled>⟳ Perbarui Kotak Masuk</button>
+          <label class="switch-wrap" title="Perbarui otomatis tiap 10 detik">
+            <input type="checkbox" id="auto-refresh" checked>
+            <span class="switch"></span>
+            <span class="switch-label">Otomatis</span>
+          </label>
+          <span id="refresh-countdown" class="muted small"></span>
+        </div>
+      </div>
+
+      <div id="search-row">
+        <input id="search-input" type="search" placeholder="Cari email: pengirim, judul, isi…" autocomplete="off">
+        <span id="mail-count" class="count-pill" title="Jumlah email tersimpan di alamat ini">0 email</span>
+      </div>
+
+      <div id="mail-list" class="mail-list"></div>
+    </section>
+
+    <!-- Kanan: baca email -->
+    <section id="reader">
+      <div id="reader-empty" class="reader-empty">
+        <div class="reader-empty-icon">✉</div>
+        <p>Pilih email di daftar untuk membacanya di sini.</p>
+        <p class="muted small">Email yang sudah masuk tersimpan di aplikasi, jadi tetap bisa dibaca walau sedang offline.</p>
+      </div>
+      <div id="reader-content" class="hidden">
+        <div class="reader-head">
+          <button id="btn-reader-back" class="btn btn-ghost only-mobile">← Kembali</button>
+          <h2 id="reader-subject"></h2>
+          <div class="reader-from">
+            <div id="reader-avatar" class="avatar"></div>
+            <div>
+              <div id="reader-from-name"></div>
+              <div id="reader-from-addr" class="muted small"></div>
+            </div>
+            <div id="reader-date" class="muted small reader-date"></div>
+          </div>
+          <div id="reader-saved" class="saved-note"></div>
+        </div>
+        <div id="code-box" class="hidden"></div>
+        <div id="reader-actions" class="reader-actions">
+          <button id="btn-toggle-images" class="btn btn-ghost small-btn hidden">Muat gambar</button>
+          <button id="btn-download-eml" class="btn btn-ghost small-btn">Unduh .eml</button>
+          <button id="btn-delete-mail" class="btn btn-danger-ghost small-btn">Hapus email ini</button>
+        </div>
+        <div id="attachments" class="hidden"></div>
+        <div id="reader-body"></div>
+        <div id="reader-links" class="hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Navigasi bawah (HP) -->
+  <nav id="bottom-nav">
+    <button data-view="inbox" class="bn-btn active"><span class="bn-icon">✉</span>Kotak Masuk</button>
+    <button data-view="addresses" class="bn-btn"><span class="bn-icon">▤</span>Alamat Saya</button>
+    <button data-view="new" class="bn-btn"><span class="bn-icon">＋</span>Buat Baru</button>
+  </nav>
+</div>
+
+<!-- Modal: buat alamat -->
+<div id="modal-new" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Buat Alamat Email</h3>
+    <p class="muted small">Alamat langsung tersimpan di aplikasi dan tidak hilang sendiri. Kamu bisa membuat banyak alamat dan berpindah-pindah.</p>
+    <label class="field-label" for="new-provider">Penyedia</label>
+    <select id="new-provider">
+      <option value="mailtm">Mail.tm (gratis)</option>
+      <option value="mailgw">Mail.gw (gratis)</option>
+    </select>
+    <label class="field-label" for="new-username">Nama alamat</label>
+    <div class="username-row">
+      <input id="new-username" type="text" autocomplete="off" spellcheck="false" placeholder="nama.kamu">
+      <button id="btn-random-name" class="btn btn-ghost" title="Buat nama acak">🎲 Acak</button>
+    </div>
+    <label class="field-label" for="new-domain">Domain</label>
+    <select id="new-domain"><option value="">Memuat domain…</option></select>
+    <div id="new-preview" class="preview-box"></div>
+    <div id="new-error" class="error-box hidden"></div>
+    <div class="modal-actions">
+      <button id="btn-new-cancel" class="btn btn-ghost">Batal</button>
+      <button id="btn-new-create" class="btn btn-primary">Buat &amp; Simpan</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: cadangan -->
+<div id="modal-backup" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Cadangan Alamat &amp; Email</h3>
+    <p class="muted small">Ekspor semua alamat tersimpan beserta email yang sudah terarsip ke satu file, lalu impor di PC atau HP lain supaya datamu pindah utuh.</p>
+    <div class="warn-box">⚠ File cadangan berisi kata sandi alamat emailmu. Simpan di tempat aman, jangan dibagikan ke orang lain.</div>
+    <div class="modal-actions col">
+      <button id="btn-export" class="btn btn-primary btn-block">⬇ Ekspor Cadangan (.json)</button>
+      <button id="btn-import" class="btn btn-ghost btn-block">⬆ Impor Cadangan…</button>
+      <input id="import-file" type="file" accept=".json,application/json" class="hidden">
+      <button id="btn-backup-close" class="btn btn-ghost btn-block">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: tentang -->
+<div id="modal-about" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Cara Kerja &amp; Keamanan</h3>
+    <div class="about-body">
+      <p><b>Apa ini?</b> Buat alamat email untuk daftar akun dan terima kode verifikasi, tanpa memakai email utamamu. Alamatmu tersimpan permanen di aplikasi dan tidak hilang sendiri.</p>
+      <p><b>Tersimpan, tidak hilang sendiri.</b> Setiap alamat dan setiap email yang masuk diarsipkan di dalam aplikasi di perangkatmu. Aplikasi tidak pernah menghapusnya sendiri — hanya kamu yang bisa menghapus lewat tombol hapus.</p>
+      <p><b>Kenapa tetap ada batasnya?</b> Kotak masuknya berjalan di server gratis Mail.tm / Mail.gw. Server itu bisa menghapus akun yang sangat lama tidak pernah dicek sama sekali. Karena itu aplikasi mengecek semua alamatmu berkala saat dibuka, dan salinan email yang sudah masuk tetap aman di aplikasi walau server menghapusnya.</p>
+      <p><b>Hanya menerima.</b> Alamat ini hanya bisa menerima, tidak bisa mengirim email. Jangan pakai untuk akun penting (bank, email utama) karena pemulihan akun bisa gagal kalau alamatnya sudah tidak aktif di server.</p>
+      <p><b>Akun &amp; sinkron.</b> Kamu masuk dengan email + password akun Temp Mail. Alamat, folder, catatan, dan arsip email tersinkron ke akunmu, jadi sama di PC, HP, dan web dan tidak hilang saat ganti perangkat. Kata sandi alamat email ikut tersimpan di akunmu supaya alamat lama tetap bisa menerima email lagi — jaga password akun Temp Mail-mu baik-baik.</p>
+    </div>
+    <div class="modal-actions">
+      <button id="btn-about-close" class="btn btn-primary">Mengerti</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: folder -->
+<div id="modal-folder" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3 id="folder-modal-title">Buat Folder Baru</h3>
+    <p class="muted small">Beri nama folder sesuai kegunaannya, misalnya <b>X</b>, <b>Facebook</b>, atau <b>Game</b>. Alamat email bisa kamu masukkan ke folder ini.</p>
+    <label class="field-label" for="folder-name">Nama folder</label>
+    <input id="folder-name" type="text" autocomplete="off" maxlength="40" placeholder="mis. X">
+    <label class="field-label">Warna folder</label>
+    <div id="folder-colors" class="color-row"></div>
+    <div id="folder-error" class="error-box hidden"></div>
+    <div class="modal-actions">
+      <button id="btn-folder-cancel" class="btn btn-ghost">Batal</button>
+      <button id="btn-folder-save" class="btn btn-primary">Simpan Folder</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: pindah folder -->
+<div id="modal-move" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Pindahkan ke Folder</h3>
+    <p class="muted small" id="move-address-text"></p>
+    <div id="move-folder-list" class="move-list"></div>
+    <div class="modal-actions">
+      <button id="btn-move-new-folder" class="btn btn-ghost">＋ Folder baru…</button>
+      <button id="btn-move-cancel" class="btn btn-ghost">Batal</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: catatan alamat -->
+<div id="modal-note" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3>Catatan Alamat</h3>
+    <p class="muted small" id="note-address-text"></p>
+    <label class="field-label" for="note-text">Dipakai untuk apa?</label>
+    <input id="note-text" type="text" autocomplete="off" maxlength="80" placeholder="mis. login X, daftar game, coba aplikasi">
+    <div class="modal-actions">
+      <button id="btn-note-cancel" class="btn btn-ghost">Batal</button>
+      <button id="btn-note-save" class="btn btn-primary">Simpan Catatan</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: menu alamat -->
+<div id="modal-address-menu" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3 id="am-address-text" class="am-title"></h3>
+    <p class="muted small" id="am-meta-text"></p>
+    <div class="modal-actions col">
+      <button id="am-open" class="btn btn-primary btn-block">Buka Kotak Masuk</button>
+      <button id="am-copy" class="btn btn-ghost btn-block">Salin Alamat</button>
+      <button id="am-move" class="btn btn-ghost btn-block">▤ Pindahkan ke Folder…</button>
+      <button id="am-note" class="btn btn-ghost btn-block">✎ Ubah Catatan…</button>
+      <button id="am-delete" class="btn btn-danger-ghost btn-block">Hapus Alamat Ini…</button>
+      <button id="am-close" class="btn btn-ghost btn-block">Tutup</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: konfirmasi -->
+<div id="modal-confirm" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3 id="confirm-title">Yakin?</h3>
+    <p id="confirm-text" class="muted"></p>
+    <div id="confirm-extra"></div>
+    <div class="modal-actions">
+      <button id="confirm-cancel" class="btn btn-ghost">Batal</button>
+      <button id="confirm-ok" class="btn btn-danger">Ya, hapus</button>
+    </div>
+  </div>
+</div>
+
+<!-- Gerbang masuk akun -->
+<div id="auth-gate" class="hidden">
+  <div class="auth-card">
+    <img src="icon.png" alt="" class="auth-icon">
+    <h1>Temp Mail</h1>
+    <p class="auth-sub">Masuk dengan email + password supaya alamat, folder, dan emailmu sama di PC, HP, dan web — dan tidak hilang.</p>
+    <div class="auth-tabs">
+      <button id="auth-tab-login" class="auth-tab active" type="button">Masuk</button>
+      <button id="auth-tab-register" class="auth-tab" type="button">Daftar</button>
+    </div>
+    <form id="auth-form">
+      <label class="field-label" for="auth-email">Email</label>
+      <input id="auth-email" type="email" autocomplete="email" required placeholder="email@kamu.com">
+      <label class="field-label" for="auth-password">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" required minlength="6" placeholder="Minimal 6 karakter">
+      <div id="auth-error" class="error-box hidden"></div>
+      <div id="auth-info" class="warn-box hidden"></div>
+      <button id="auth-submit" class="btn btn-primary btn-block" type="submit">Masuk</button>
+    </form>
+    <p class="muted small auth-note">Data yang sudah ada di perangkat ini akan ikut naik ke akunmu saat pertama masuk — tidak ada yang dihapus.</p>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
