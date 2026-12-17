@@ -30,7 +30,7 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "English"
 
 !ifndef APP_BUILD_DIR
-  !define APP_BUILD_DIR "${PROJECT_DIR}/dist/win-unpacked"
+  !define APP_BUILD_DIR "${PROJECT_DIR}\dist\win-unpacked"
 !endif
 
 Var ForceRun
@@ -48,7 +48,7 @@ Section "Temp Mail" SecMain
   ; Tutup aplikasi yang sedang berjalan supaya file bisa ditimpa saat update.
   nsExec::Exec 'taskkill /IM TempMail.exe /F'
   Sleep 600
-  File /r "${APP_BUILD_DIR}/*.*"
+  File /r "${APP_BUILD_DIR}\*.*"
 
   CreateShortcut "$DESKTOP\Temp Mail.lnk" "$INSTDIR\TempMail.exe" "" "$INSTDIR\TempMail.exe" 0
   CreateDirectory "$SMPROGRAMS\Temp Mail"
