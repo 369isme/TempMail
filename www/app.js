@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.4';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -256,7 +256,7 @@ async function getToken(inbox) {
   const noDots = noDotAddress(inbox.address);
   if (noDots !== inbox.address) candidates.push(noDots);
   for (const address of candidates) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
         data = await apiFetch(inbox.provider, '/token', {
           method: 'POST',
@@ -273,7 +273,7 @@ async function getToken(inbox) {
       } catch (e) {
         lastErr = e;
         if (e.status !== 401) throw e;
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        if (attempt < 1) await new Promise((r) => setTimeout(r, 2000));
       }
     }
     if (data) break;
@@ -296,7 +296,15 @@ async function getToken(inbox) {
         body: JSON.stringify({ address: noDots, password: inbox.password })
       });
       if (noDots !== inbox.address) { inbox.address = noDots; queueAccountSync(); }
-    } catch (e) { /* tetap gagal: lempar error login asli di bawah */ }
+    } catch (e) {
+      if (e.status === 422) {
+        throw new ApiError('Alamat ini tidak bisa dipulihkan di server ' + PROVIDERS[inbox.provider].name +
+          ' (akunnya ada tapi password tersimpan tidak cocok). Buat alamat baru untuk menerima OTP; alamat lama tetap tersimpan di aplikasi.', 401);
+      }
+      if (e.status === 429) {
+        throw new ApiError('Server ' + PROVIDERS[inbox.provider].name + ' membatasi permintaan. Tunggu sekitar 1 menit, lalu tekan Cek Semua lagi.', 429);
+      }
+    }
   }
   if (!data) throw lastErr;
   inbox.token = data.token; inbox.tokenAt = Date.now();
