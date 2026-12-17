@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 // UI sederhana: matikan akselerasi hardware supaya tidak layar hitam
 // di PC dengan driver GPU bermasalah (terjadi di PC user 2026-12-17).
 app.disableHardwareAcceleration();
