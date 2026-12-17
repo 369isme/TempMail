@@ -163,11 +163,16 @@ async function nativeRequest(url, method, headers, body) {
   /* Web biasa (tanpa bridge): coba langsung dulu. Mail.tm/Mail.gw tidak
      mengirim header CORS, jadi bila fetch langsung diblokir, coba proxy
      CORS publik berurutan. Supabase & GitHub mendukung CORS langsung. */
-  const attempts = [url];
+  const attempts = [];
   if (/api\.mail\.(tm|gw)/.test(url)) {
+    /* Proxy milik sendiri di Supabase (Edge Function mail-proxy): Mail.tm/
+       Mail.gw tidak mengirim header CORS. Proxy publik hanya cadangan. */
+    attempts.push('https://cwavsrbayepsydttfgpy.supabase.co/functions/v1/mail-proxy?url=' + encodeURIComponent(url));
+    attempts.push(url);
     attempts.push('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(url));
-    attempts.push('https://corsproxy.io/?url=' + encodeURIComponent(url));
     if (method === 'GET') attempts.push('https://api.allorigins.win/raw?url=' + encodeURIComponent(url));
+  } else {
+    attempts.push(url);
   }
   let lastFetchError = null;
   for (const attemptUrl of attempts) {
