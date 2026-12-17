@@ -1,0 +1,96 @@
+name: Build & Release Temp Mail
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows installer (.exe + blockmap + latest.yml)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate icons (binary icons are generated, not committed)
+        run: |
+          pip install pillow
+          python scripts/make-icons.py
+      - name: Install dependencies
+        run: npm install
+      - name: Build and publish to GitHub Release
+        # Windows runner can edit the exe resources (icon), unlike Linux without Wine.
+        run: npx electron-builder --win --x64 --publish always --config.win.signAndEditExecutable=true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  android:
+    name: Android APK (signed)
+    runs-on: ubuntu-latest
+    needs: windows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check signing secret
+        id: secret-check
+        env:
+          TEMPMAIL_KEYSTORE_BASE64: ${{ secrets.TEMPMAIL_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$TEMPMAIL_KEYSTORE_BASE64" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "TEMPMAIL_KEYSTORE_BASE64 secret is not set; skipping APK build."
+            echo "The signed APK is uploaded to the release by the maintainer instead."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.secret-check.outputs.available == 'true'
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        if: steps.secret-check.outputs.available == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-python@v5
+        if: steps.secret-check.outputs.available == 'true'
+        with:
+          python-version: "3.12"
+      - name: Generate icons (binary icons are generated, not committed)
+        if: steps.secret-check.outputs.available == 'true'
+        run: |
+          pip install pillow
+          python scripts/make-icons.py
+      - name: Install Android SDK packages
+        if: steps.secret-check.outputs.available == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: Restore signing keystore from secret
+        if: steps.secret-check.outputs.available == 'true'
+        env:
+          TEMPMAIL_KEYSTORE_BASE64: ${{ secrets.TEMPMAIL_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p signing
+          echo "$TEMPMAIL_KEYSTORE_BASE64" | base64 -d > signing/temp-mail-release.jks
+      - name: Build signed APK
+        if: steps.secret-check.outputs.available == 'true'
+        env:
+          TEMPMAIL_KEYSTORE_PASSWORD: ${{ secrets.TEMPMAIL_KEYSTORE_PASSWORD }}
+          TEMPMAIL_KEY_PASSWORD: ${{ secrets.TEMPMAIL_KEY_PASSWORD }}
+        run: bash scripts/build-apk.sh
+      - name: Upload APK to the same GitHub Release
+        if: steps.secret-check.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          gh release upload "v$VERSION" "dist/TempMail-$VERSION.apk" --clobber
