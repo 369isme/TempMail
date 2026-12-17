@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.2';
+const APP_VERSION = '1.0.3';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -277,6 +277,26 @@ async function getToken(inbox) {
       }
     }
     if (data) break;
+  }
+  if (!data && lastErr && lastErr.status === 401) {
+    /* Self-heal: akun bisa hilang di server penyedia (dibersihkan
+       penyedia) sementara alamat+password tersimpan di aplikasi.
+       Daftarkan ulang alamat yang sama dengan password yang sama,
+       lalu login lagi. Kalau akun ternyata masih ada dengan password
+       lain, server menolak (422) dan error asli diteruskan. */
+    try {
+      await apiFetch(inbox.provider, '/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: noDots, password: inbox.password })
+      });
+      data = await apiFetch(inbox.provider, '/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: noDots, password: inbox.password })
+      });
+      if (noDots !== inbox.address) { inbox.address = noDots; queueAccountSync(); }
+    } catch (e) { /* tetap gagal: lempar error login asli di bawah */ }
   }
   if (!data) throw lastErr;
   inbox.token = data.token; inbox.tokenAt = Date.now();
