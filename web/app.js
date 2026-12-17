@@ -244,20 +244,34 @@ async function fetchDomains(provider) {
 }
 async function getToken(inbox) {
   let data = null, lastErr = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      data = await apiFetch(inbox.provider, '/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: inbox.address, password: inbox.password })
-      });
-      break;
-    } catch (e) {
-      lastErr = e;
-      if (e.status !== 401 || attempt === 2) throw e;
-      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
-    }
+  /* Mail.tm membuang titik di nama alamat saat akun dibuat
+     (kenanga.kopi141@ -> kenangakopi141@). Alamat lama yang tersimpan
+     bertitik dicoba juga tanpa titik, lalu alamatnya diperbaiki. */
+  const candidates = [inbox.address];
+  const at = inbox.address.indexOf('@');
+  if (at > 0) {
+    const noDots = inbox.address.slice(0, at).replace(/\./g, '') + inbox.address.slice(at);
+    if (noDots !== inbox.address) candidates.push(noDots);
   }
+  for (const address of candidates) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        data = await apiFetch(inbox.provider, '/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ address, password: inbox.password })
+        });
+        if (address !== inbox.address) inbox.address = address;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (e.status !== 401) throw e;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+      }
+    }
+    if (data) break;
+  }
+  if (!data) throw lastErr;
   if (!data) throw lastErr;
   inbox.token = data.token; inbox.tokenAt = Date.now();
   if (data.id) inbox.accountId = data.id;
@@ -861,7 +875,7 @@ async function createInbox() {
       body: JSON.stringify({ address, password })
     });
     const inbox = {
-      id: uid(), provider, address, password,
+      id: uid(), provider, address: (account && account.address) || address, password,
       accountId: account && account.id ? account.id : null,
       token: null, folderId: null, note: '',
       createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
