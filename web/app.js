@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.0.2';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -242,17 +242,19 @@ async function fetchDomains(provider) {
   state.domains[provider] = list;
   return list;
 }
+function noDotAddress(address) {
+  const at = String(address || '').indexOf('@');
+  if (at <= 0) return address;
+  return address.slice(0, at).replace(/\./g, '') + address.slice(at);
+}
 async function getToken(inbox) {
   let data = null, lastErr = null;
   /* Mail.tm membuang titik di nama alamat saat akun dibuat
      (kenanga.kopi141@ -> kenangakopi141@). Alamat lama yang tersimpan
      bertitik dicoba juga tanpa titik, lalu alamatnya diperbaiki. */
   const candidates = [inbox.address];
-  const at = inbox.address.indexOf('@');
-  if (at > 0) {
-    const noDots = inbox.address.slice(0, at).replace(/\./g, '') + inbox.address.slice(at);
-    if (noDots !== inbox.address) candidates.push(noDots);
-  }
+  const noDots = noDotAddress(inbox.address);
+  if (noDots !== inbox.address) candidates.push(noDots);
   for (const address of candidates) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -261,7 +263,12 @@ async function getToken(inbox) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ address, password: inbox.password })
         });
-        if (address !== inbox.address) inbox.address = address;
+        if (address !== inbox.address) {
+          inbox.address = address;
+          /* Alamat terkoreksi harus naik ke akun sinkron, kalau tidak
+             sinkron berikutnya mengembalikan versi bertitik dari server. */
+          queueAccountSync();
+        }
         break;
       } catch (e) {
         lastErr = e;
@@ -271,7 +278,6 @@ async function getToken(inbox) {
     }
     if (data) break;
   }
-  if (!data) throw lastErr;
   if (!data) throw lastErr;
   inbox.token = data.token; inbox.tokenAt = Date.now();
   if (data.id) inbox.accountId = data.id;
@@ -812,7 +818,7 @@ const NAME_WORDS = ['bintang', 'senja', 'kopi', 'hujan', 'langit', 'ombak', 'rim
 function randomName() {
   const w = NAME_WORDS[Math.floor(Math.random() * NAME_WORDS.length)];
   const w2 = NAME_WORDS[Math.floor(Math.random() * NAME_WORDS.length)];
-  return w + '.' + w2 + Math.floor(100 + Math.random() * 900);
+  return w + w2 + Math.floor(100 + Math.random() * 900);
 }
 function randomPassword() {
   /* Alfanumerik saja: karakter khusus pernah membuat token ditolak server. */
@@ -1451,10 +1457,12 @@ async function syncAccount(manual) {
     let localInboxes = await dbAll('inboxes');
     for (const sa of sAddresses) {
       let li = localInboxes.find((i) => i.id === sa.id) ||
-        localInboxes.find((i) => i.address === sa.address && providerToServer(i.provider) === sa.provider);
+        localInboxes.find((i) => (i.address === sa.address || i.address === noDotAddress(sa.address)) &&
+          providerToServer(i.provider) === sa.provider);
       if (li && li.id !== sa.id) { await remapInboxId(li.id, sa.id); li = Object.assign({}, li, { id: sa.id }); }
+      const correctedAddress = (li && li.address === noDotAddress(sa.address)) ? li.address : sa.address;
       const merged = Object.assign({}, li || {}, {
-        id: sa.id, address: sa.address, password: sa.password,
+        id: sa.id, address: correctedAddress, password: sa.password,
         provider: providerFromServer(sa.provider),
         folderId: sa.folder_id || null, note: sa.note || '',
         token: li ? li.token : null,
