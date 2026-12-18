@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.7';
+const APP_VERSION = '1.0.8';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -308,6 +308,11 @@ async function getToken(inbox) {
   }
   if (!data) throw lastErr;
   inbox.token = data.token; inbox.tokenAt = Date.now();
+  /* Bukti password ini benar-benar bisa login. Status 'ok' saja tidak
+     cukup: status itu bisa datang dari token lama walau password
+     tersimpan sudah salah, dan sinkron tidak boleh menimpa password
+     server hanya bermodal status. */
+  inbox.pwVerifiedAt = Date.now();
   if (data.id) inbox.accountId = data.id;
   await dbPut('inboxes', inbox);
   return inbox.token;
@@ -419,6 +424,16 @@ async function archiveDetail(inbox, base) {
   await dbPut('messages', rec);
   return rec;
 }
+/* Objek alamat di memori bisa basi bila sinkron akun baru saja
+   memperbaiki passwordnya di penyimpanan. Sebelum menulis balik,
+   ambil password terbaru supaya perbaikan itu tidak tertimpa. */
+async function refreshStoredPassword(inbox) {
+  const fresh = (await dbAll('inboxes')).find((i) => i.id === inbox.id);
+  if (fresh && fresh.password && fresh.password !== inbox.password) {
+    inbox.password = fresh.password;
+    inbox.pwVerifiedAt = fresh.pwVerifiedAt || inbox.pwVerifiedAt;
+  }
+}
 /* Ambil daftar dari server, arsipkan yang baru secara lengkap.
    Email lama yang sudah tidak ada di server TIDAK dihapus dari arsip lokal. */
 async function syncInbox(inbox, opts) {
@@ -442,6 +457,7 @@ async function syncInbox(inbox, opts) {
   }
   inbox.lastCheckedAt = new Date().toISOString();
   inbox.status = 'ok'; inbox.statusMsg = '';
+  await refreshStoredPassword(inbox);
   await dbPut('inboxes', inbox);
   setNet(true);
   queueAccountSync();
@@ -805,6 +821,7 @@ async function refreshActive(manual) {
     if (manual && !fresh.length) toast('Kotak masuk sudah terbaru. Belum ada email baru.');
   } catch (e) {
     inbox.status = 'error'; inbox.statusMsg = e.message;
+    await refreshStoredPassword(inbox);
     await dbPut('inboxes', inbox);
     setNet(false); renderAddressCard();
     if (manual) toast(e.message, 'err');
@@ -828,6 +845,7 @@ async function checkAll(manual) {
     try { freshTotal += (await syncInbox(inbox, {})).length; ok++; }
     catch (e) {
       fail++; inbox.status = 'error'; inbox.statusMsg = e.message;
+      await refreshStoredPassword(inbox);
       await dbPut('inboxes', inbox);
     }
   }
@@ -1091,6 +1109,7 @@ async function deleteInbox(inboxId) {
     for (const a of (m.attachments || [])) await dbDel('attachments', m.key + '|' + a.id);
   }
   await dbDel('inboxes', inboxId);
+  rememberDeletedAddress(inboxId);
   if (isUuid(inboxId)) queueDelete({ type: 'address', id: inboxId });
   if (state.activeInboxId === inboxId) { state.activeInboxId = null; localStorage.removeItem('tm-active-inbox'); }
   await loadAll(); await renderAll();
@@ -1229,6 +1248,7 @@ const SB_QUEUE_KEY = 'tm-sb-pending-deletes';
 let sbSession = null;
 try { sbSession = JSON.parse(localStorage.getItem(SB_SESSION_KEY) || 'null'); } catch (e) { sbSession = null; }
 let accountSyncing = false;
+let accountSyncPending = false;
 let accountSyncTimer = null;
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
 const providerToServer = (p) => (p === 'mailgw' ? 'mail.gw' : 'mail.tm');
@@ -1330,6 +1350,35 @@ function queueDelete(op) {
   list.push(op);
   setPendingDeletes(list);
   queueAccountSync();
+}
+/* Id alamat yang sudah dihapus user, diingat di perangkat ini. Tanpa
+   ini, perangkat lain yang sinkronnya mulai sebelum tanda hapus
+   sampai bisa mendorong ulang baris lama dan menghidupkan alamat
+   yang sudah dihapus. Dengan daftar ini, sinkron berikutnya
+   memasang lagi tanda hapusnya dan tidak pernah mendorong barisnya. */
+const SB_DELETED_KEY = 'tm-deleted-address-ids';
+function deletedAddressIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(SB_DELETED_KEY) || '[]')); }
+  catch (e) { return new Set(); }
+}
+function rememberDeletedAddress(id) {
+  if (!id) return;
+  const set = deletedAddressIds();
+  if (set.has(id)) return;
+  set.add(id);
+  localStorage.setItem(SB_DELETED_KEY, JSON.stringify([...set].slice(-500)));
+}
+/* Skor memilih salinan terbaik bila alamat yang sama tersimpan dobel
+   (mis. dibuat di dua perangkat sebelum sinkron). Salinan yang
+   passwordnya terbukti bisa login menang; sisanya digabung. */
+function inboxKeepScore(i) {
+  return (i.pwVerifiedAt ? 8 : 0) + (i.status === 'ok' ? 4 : 0) +
+    (i.token ? 2 : 0) + (i.note && i.note !== '__dihapus__' ? 1 : 0);
+}
+function pickKeeper(group) {
+  return [...group].sort((a, b) =>
+    inboxKeepScore(b) - inboxKeepScore(a) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
 }
 async function flushPendingDeletes() {
   let list = pendingDeletes();
@@ -1471,7 +1520,7 @@ async function remapInboxId(oldId, newId) {
 }
 async function syncAccount(manual) {
   if (!sbSession) { if (manual) toast('Masuk dulu dengan email + password untuk sinkron.'); return; }
-  if (accountSyncing) return;
+  if (accountSyncing) { accountSyncPending = true; return; }
   accountSyncing = true;
   setSyncStatus('Menyinkronkan ke akun…');
   try {
@@ -1506,14 +1555,36 @@ async function syncAccount(manual) {
         createdAt: (lf && lf.createdAt) || sf.created_at || new Date().toISOString()
       });
     }
-    /* Alamat: server menang untuk alamat yang sama; lokal saja naik. */
+    /* Alamat: server menang untuk alamat yang sama; lokal saja naik.
+       Pengecualian password: salinan lokal hanya menang bila
+       passwordnya TERBUKTI bisa login (pwVerifiedAt dari getToken),
+       bukan sekadar status 'ok' yang bisa datang dari token lama.
+       Bila password lokal dan server beda dan belum ada bukti,
+       buktikan dulu ke penyedia; yang terbukti yang dipakai.
+       Bila pembuktian tidak bisa dilakukan (offline/dibatasi),
+       baris itu tidak didorong naik sinkron ini supaya tidak ada
+       password yang tertimpa tebakan. */
+    const deletedIds = deletedAddressIds();
+    const skipUpsertIds = new Set();
     let localInboxes = await dbAll('inboxes');
     for (const sa of sAddresses) {
-      if (sa.note === '__dihapus__') {
+      if (sa.note === '__dihapus__' || deletedIds.has(sa.id)) {
+        rememberDeletedAddress(sa.id);
+        if (sa.note !== '__dihapus__') {
+          /* Alamat yang sudah dihapus hidup lagi gara-gara perangkat
+             lain mendorong baris lama: pasang lagi tanda hapusnya. */
+          try {
+            await sbRequest('/rest/v1/addresses?id=eq.' + encodeURIComponent(sa.id), {
+              method: 'PATCH', headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({ note: '__dihapus__' })
+            });
+          } catch (e) { /* dicoba lagi sinkron berikutnya */ }
+        }
         const dead = localInboxes.find((i) => i.id === sa.id);
         if (dead) {
           for (const m of await dbByInbox(dead.id)) await dbDel('messages', m.key);
           await dbDel('inboxes', dead.id);
+          localInboxes = localInboxes.filter((i) => i.id !== sa.id);
         }
         continue;
       }
@@ -1522,9 +1593,31 @@ async function syncAccount(manual) {
           providerToServer(i.provider) === sa.provider);
       if (li && li.id !== sa.id) { await remapInboxId(li.id, sa.id); li = Object.assign({}, li, { id: sa.id }); }
       const correctedAddress = (li && li.address === noDotAddress(sa.address)) ? li.address : sa.address;
+      let password = sa.password;
+      let pwVerifiedAt = li ? (li.pwVerifiedAt || null) : null;
+      if (li && li.password && li.password !== sa.password) {
+        if (li.pwVerifiedAt) {
+          password = li.password;
+        } else {
+          const probe = Object.assign({}, li, { id: sa.id, address: correctedAddress });
+          try {
+            await getToken(probe);
+            password = li.password;
+            pwVerifiedAt = probe.pwVerifiedAt || Date.now();
+            li = Object.assign({}, li, { token: probe.token, accountId: probe.accountId });
+          } catch (e) {
+            if (e.status === 401 || e.status === 422) {
+              password = sa.password; /* password lokal terbukti salah */
+              pwVerifiedAt = null;
+            } else {
+              password = li.password; /* belum terbukti: jangan timpa apa pun */
+              skipUpsertIds.add(sa.id);
+            }
+          }
+        }
+      }
       const merged = Object.assign({}, li || {}, {
-        id: sa.id, address: correctedAddress,
-        password: (li && li.status === 'ok' && li.password && li.password !== sa.password) ? li.password : sa.password,
+        id: sa.id, address: correctedAddress, password, pwVerifiedAt,
         provider: providerFromServer(sa.provider),
         folderId: sa.folder_id || null, note: sa.note || '',
         token: li ? li.token : null,
@@ -1534,6 +1627,43 @@ async function syncAccount(manual) {
         status: li ? li.status : 'unknown', statusMsg: li ? li.statusMsg : ''
       });
       await dbPut('inboxes', merged);
+      localInboxes = localInboxes.filter((i) => i.id !== sa.id).concat([merged]);
+    }
+    /* Alamat dobel (nama+penyedia sama, id beda) membuat dorongan
+       sinkron ditolak server akun dan SELURUH sinkron gagal.
+       Gabung jadi satu salinan terbaik; email salinan lain pindah
+       ke salinan yang dipertahankan, id dobel ditandai terhapus. */
+    {
+      const groups = new Map();
+      for (const i of await dbAll('inboxes')) {
+        const key = providerToServer(i.provider) + '|' + String(i.address).toLowerCase();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(i);
+      }
+      for (const group of groups.values()) {
+        if (group.length < 2) continue;
+        const keeper = pickKeeper(group);
+        for (const dup of group) {
+          if (dup.id === keeper.id) continue;
+          for (const m of await dbByInbox(dup.id)) {
+            const moved = Object.assign({}, m, {
+              inboxId: keeper.id, key: keeper.id + '|' + m.serverId
+            });
+            await dbDel('messages', m.key);
+            await dbPut('messages', moved);
+          }
+          if (!keeper.note && dup.note && dup.note !== '__dihapus__') keeper.note = dup.note;
+          if (!keeper.folderId && dup.folderId) keeper.folderId = dup.folderId;
+          await dbDel('inboxes', dup.id);
+          rememberDeletedAddress(dup.id);
+          if (isUuid(dup.id)) queueDelete({ type: 'address', id: dup.id });
+          if (state.activeInboxId === dup.id) {
+            state.activeInboxId = keeper.id;
+            localStorage.setItem('tm-active-inbox', keeper.id);
+          }
+        }
+        await dbPut('inboxes', keeper);
+      }
     }
     /* Pesan: gabung per address_id+remote_id; status dibaca tidak mundur. */
     const localMessages = await dbAll('messages');
@@ -1562,9 +1692,13 @@ async function syncAccount(manual) {
       await dbPut('messages', merged);
       localByKey.set(key, merged);
     }
-    /* Naikkan semua yang lokal (termasuk hasil gabungan) ke server. */
+    /* Naikkan semua yang lokal (termasuk hasil gabungan) ke server,
+       kecuali alamat yang sudah dihapus user dan baris yang
+       passwordnya belum terbukti mana yang benar. */
     const upFolders = await dbAll('folders');
-    const upInboxes = await dbAll('inboxes');
+    const allInboxes = await dbAll('inboxes');
+    const upInboxes = allInboxes.filter((i) =>
+      !deletedAddressIds().has(i.id) && !skipUpsertIds.has(i.id));
     const upMessages = await dbAll('messages');
     await sbUpsert('folders', upFolders.map(folderToRow));
     await sbUpsert('addresses', upInboxes.map(addressToRow));
@@ -1574,7 +1708,7 @@ async function syncAccount(manual) {
       'address_id,remote_id');
     const now = new Date();
     const hhmm = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    setSyncStatus('Tersinkron ' + hhmm + ' · ' + upInboxes.length + ' alamat, ' +
+    setSyncStatus('Tersinkron ' + hhmm + ' · ' + allInboxes.length + ' alamat, ' +
       upFolders.length + ' folder, ' + upMessages.length + ' email', 'ok');
     await loadAll(); await renderAll();
     if (manual) toast('Sinkron selesai. Data akunmu sama di semua perangkat.', 'ok');
@@ -1586,6 +1720,9 @@ async function syncAccount(manual) {
       : 'Gagal sinkron: ' + e.message, 'err');
   } finally {
     accountSyncing = false;
+    /* Perubahan yang datang saat sinkron berjalan (alamat baru,
+       hapus alamat) tidak boleh hilang: sinkronkan sekali lagi. */
+    if (accountSyncPending) { accountSyncPending = false; queueAccountSync(); }
   }
 }
 function queueAccountSync() {
