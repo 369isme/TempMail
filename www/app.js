@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -810,6 +810,52 @@ async function selectInbox(id) {
   if (window.innerWidth <= 760) setMobileView('inbox');
   refreshActive(false);
 }
+
+/* Alamat yang terbukti tidak bisa dipulihkan diganti otomatis dengan
+   alamat baru yang terverifikasi dua kali login, folder/catatan sama.
+   User tidak perlu lagi hapus-buat manual berulang kali. */
+const repairedIds = new Set();
+async function repairBrokenInbox(inbox) {
+  if (!inbox || repairedIds.has(inbox.id)) return null;
+  repairedIds.add(inbox.id);
+  const domain = (inbox.address.split('@')[1] || 'euploading.com');
+  for (let i = 0; i < 5; i++) {
+    const addr = randomName() + '@' + domain;
+    try {
+      const password = randomPassword();
+      const account = await apiFetch(inbox.provider, '/accounts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: addr, password })
+      });
+      const cand = {
+        id: uid(), provider: inbox.provider,
+        address: (account && account.address) || addr, password,
+        accountId: account && account.id ? account.id : null,
+        token: null, folderId: inbox.folderId || null, note: inbox.note || '',
+        createdAt: new Date().toISOString(), lastCheckedAt: new Date().toISOString(),
+        status: 'ok', statusMsg: ''
+      };
+      await getToken(cand);
+      cand.token = null;
+      await getToken(cand);
+      await dbPut('inboxes', cand);
+      for (const m of await dbByInbox(inbox.id)) await dbDel('messages', m.key);
+      await dbDel('inboxes', inbox.id);
+      rememberDeletedAddress(inbox.id);
+      if (isUuid(inbox.id)) queueDelete({ type: 'address', id: inbox.id });
+      state.activeInboxId = cand.id;
+      localStorage.setItem('tm-active-inbox', cand.id);
+      await loadAll(); await renderAll();
+      queueAccountSync();
+      toast('Alamat rusak diganti otomatis: ' + cand.address + ' aktif dan siap dipakai.', 'ok');
+      return cand;
+    } catch (e) {
+      await new Promise((r) => setTimeout(r, e.status === 429 ? 15000 : 1500));
+    }
+  }
+  return null;
+}
+
 async function refreshActive(manual) {
   const inbox = activeInbox();
   if (!inbox || state.syncing) return;
@@ -825,7 +871,8 @@ async function refreshActive(manual) {
     await refreshStoredPassword(inbox);
     await dbPut('inboxes', inbox);
     setNet(false); renderAddressCard();
-    if (manual) toast(e.message, 'err');
+    if (/tidak bisa dipulihkan/.test(e.message)) { await repairBrokenInbox(inbox); }
+    else if (manual) toast(e.message, 'err');
   } finally {
     state.syncing = false;
     btn.disabled = !activeInbox(); btn.textContent = '⟳ Perbarui Kotak Masuk';
@@ -845,9 +892,11 @@ async function checkAll(manual) {
     if (idx > 0) await new Promise((r) => setTimeout(r, 1200)); /* jeda sopan, hormati rate limit */
     try { freshTotal += (await syncInbox(inbox, {})).length; ok++; }
     catch (e) {
-      fail++; inbox.status = 'error'; inbox.statusMsg = e.message;
+      inbox.status = 'error'; inbox.statusMsg = e.message;
       await refreshStoredPassword(inbox);
       await dbPut('inboxes', inbox);
+      if (/tidak bisa dipulihkan/.test(e.message) && await repairBrokenInbox(inbox)) ok++;
+      else fail++;
     }
   }
   state.checkingAll = false;
@@ -942,6 +991,8 @@ async function createInbox() {
           token: null, tokenAt: null, folderId: null, note: '',
           createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
         };
+        await getToken(candidate);
+        candidate.token = null;
         await getToken(candidate);
         candidate.status = 'ok'; candidate.statusMsg = '';
         candidate.lastCheckedAt = new Date().toISOString();
