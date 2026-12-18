@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.6';
+const APP_VERSION = '1.0.7';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -1338,7 +1338,14 @@ async function flushPendingDeletes() {
   for (const op of list) {
     try {
       if (op.type === 'folder') await sbRequest('/rest/v1/folders?id=eq.' + encodeURIComponent(op.id), { method: 'DELETE' });
-      else if (op.type === 'address') await sbRequest('/rest/v1/addresses?id=eq.' + encodeURIComponent(op.id), { method: 'DELETE' });
+      else if (op.type === 'address') {
+        /* Tandai terhapus di server supaya perangkat lain ikut
+           menghapus dan tidak menghidupkannya lagi saat sinkron. */
+        await sbRequest('/rest/v1/addresses?id=eq.' + encodeURIComponent(op.id), {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify({ note: '__dihapus__' })
+        });
+      }
       else if (op.type === 'message') {
         await sbRequest('/rest/v1/messages?address_id=eq.' + encodeURIComponent(op.addressId) +
           '&remote_id=eq.' + encodeURIComponent(op.remoteId), { method: 'DELETE' });
@@ -1502,6 +1509,14 @@ async function syncAccount(manual) {
     /* Alamat: server menang untuk alamat yang sama; lokal saja naik. */
     let localInboxes = await dbAll('inboxes');
     for (const sa of sAddresses) {
+      if (sa.note === '__dihapus__') {
+        const dead = localInboxes.find((i) => i.id === sa.id);
+        if (dead) {
+          for (const m of await dbByInbox(dead.id)) await dbDel('messages', m.key);
+          await dbDel('inboxes', dead.id);
+        }
+        continue;
+      }
       let li = localInboxes.find((i) => i.id === sa.id) ||
         localInboxes.find((i) => (i.address === sa.address || i.address === noDotAddress(sa.address)) &&
           providerToServer(i.provider) === sa.provider);
