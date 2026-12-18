@@ -161,7 +161,8 @@ public class MainActivity extends Activity {
                             !url.startsWith("https://api.mail.gw/") &&
                             !url.startsWith("https://api.github.com/") &&
                             !url.startsWith("https://cwavsrbayepsydttfgpy.supabase.co/") &&
-                            !url.startsWith("https://neverla.web.id/")) {
+                            !url.startsWith("https://neverla.web.id/") &&
+                            !url.startsWith("https://api.internal.temp-mail.io/")) {
                         throw new Exception("URL API tidak diizinkan.");
                     }
                     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
