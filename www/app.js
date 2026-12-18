@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.5';
+const APP_VERSION = '1.0.6';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -902,32 +902,45 @@ async function createInbox() {
   const btn = $('btn-new-create');
   btn.disabled = true; btn.textContent = 'Membuat…'; showNewError('');
   try {
-    const password = randomPassword();
-    const account = await apiFetch(provider, '/accounts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address, password })
-    });
-    const inbox = {
-      id: uid(), provider, address: (account && account.address) || address, password,
-      accountId: account && account.id ? account.id : null,
-      token: null, folderId: null, note: '',
-      createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
-    };
-    /* Wajib terbukti bisa login dulu baru disimpan. Alamat yang
-       loginnya ditolak tidak boleh masuk daftar (OTP tidak akan
-       pernah kelihatan) — user diminta coba nama lain. */
-    let loginError = null;
-    try {
-      await getToken(inbox);
-      inbox.status = 'ok'; inbox.statusMsg = ''; inbox.lastCheckedAt = new Date().toISOString();
-    } catch (e) { loginError = e; }
-    if (loginError) {
-      showNewError('Alamat ' + inbox.address + ' ditolak server (' + loginError.message +
-        '). Alamat ini TIDAK disimpan. Ganti nama alamatnya lalu coba lagi.');
-      btn.disabled = false; btn.textContent = 'Buat Alamat';
+    /* Coba sampai dapat alamat yang TERBUKTI bisa login: nama pilihan
+       user dulu, lalu nama acak. Alamat gagal tidak pernah disimpan. */
+    let inbox = null, lastError = null;
+    const names = [username];
+    for (let i = 0; i < 4; i++) names.push(randomName().replace(/\./g, ''));
+    for (const name of names) {
+      const addr = name + '@' + domain;
+      if (state.inboxes.some((i) => i.address === addr && i.provider === provider)) continue;
+      try {
+        const password = randomPassword();
+        const account = await apiFetch(provider, '/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ address: addr, password })
+        });
+        const candidate = {
+          id: uid(), provider, address: (account && account.address) || addr, password,
+          accountId: account && account.id ? account.id : null,
+          token: null, tokenAt: null, folderId: null, note: '',
+          createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
+        };
+        await getToken(candidate);
+        candidate.status = 'ok'; candidate.statusMsg = '';
+        candidate.lastCheckedAt = new Date().toISOString();
+        inbox = candidate;
+        break;
+      } catch (e) {
+        lastError = e;
+        if (e.status === 429) await new Promise((r) => setTimeout(r, 15000));
+        else await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    if (!inbox) {
+      showNewError('Belum berhasil membuat alamat yang aktif (' + (lastError ? lastError.message : 'server tidak menjawab') +
+        '). Tunggu sekitar 1 menit lalu tekan Buat lagi, atau ganti penyedia ke Mail.gw.');
       return;
     }
+    const address = inbox.address;
+    let loginError = null;
     await dbPut('inboxes', inbox);
     closeModal('modal-new');
     $('new-username').value = '';
