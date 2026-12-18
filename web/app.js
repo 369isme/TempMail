@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.9';
+const APP_VERSION = '1.1.0';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -582,6 +582,7 @@ function renderAddressCard() {
   $('active-address').textContent = inbox ? inbox.address : 'Belum ada alamat — buat dulu ya';
   $('btn-copy-address').disabled = !inbox;
   $('btn-refresh').disabled = !inbox;
+  const bt = $('btn-test-email'); if (bt) bt.disabled = !inbox;
   $('active-provider').textContent = inbox ? PROVIDERS[inbox.provider].name : '';
   const st = $('active-status');
   if (!inbox) { st.textContent = ''; st.className = 'meta-chip'; }
@@ -1934,7 +1935,36 @@ $('btn-copy-address').onclick = async () => {
   await bridgeCopy(inbox.address);
   toast('Alamat ' + inbox.address + ' tersalin.', 'ok');
 };
+
+/* Kirim email tes ke alamat aktif lewat server akun sendiri, supaya
+   user bisa membuktikan alamatnya bisa menerima tanpa daftar akun
+   di mana pun. Email tesnya berjudul "Reset your password". */
+async function sendTestEmail() {
+  const inbox = activeInbox(); if (!inbox) return;
+  const btn = $('btn-test-email');
+  btn.disabled = true; btn.textContent = '✉ Mengirim tes…';
+  try {
+    try {
+      await sbRequest('/auth/v1/signup', {
+        method: 'POST', auth: false,
+        body: JSON.stringify({ email: inbox.address, password: 'TesKirim!' + randomPassword() })
+      }, false);
+    } catch (e) { /* sudah terdaftar: lanjut ke kirim emailnya */ }
+    await sbRequest('/auth/v1/recover', {
+      method: 'POST', auth: false,
+      body: JSON.stringify({ email: inbox.address })
+    }, false);
+    toast('Email tes terkirim ke ' + inbox.address + '. Tunggu beberapa detik, kotak masuk diperbarui otomatis.', 'ok');
+    setTimeout(() => refreshActive(false), 8000);
+    setTimeout(() => refreshActive(false), 20000);
+  } catch (e) {
+    toast('Gagal kirim email tes: ' + e.message, 'err');
+  } finally {
+    btn.disabled = !activeInbox(); btn.textContent = '✉ Kirim Email Tes';
+  }
+}
 $('btn-refresh').onclick = () => refreshActive(true);
+$('btn-test-email').onclick = () => sendTestEmail();
 $('btn-check-all').onclick = () => checkAll(true);
 $('btn-new-inbox').onclick = openNewInbox;
 $('btn-new-folder').onclick = () => openFolderModal(null);
