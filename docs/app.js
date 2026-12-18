@@ -2,11 +2,12 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
-  mailgw: { name: 'Mail.gw', api: 'https://api.mail.gw' }
+  mailgw: { name: 'Mail.gw', api: 'https://api.mail.gw' },
+  neverla: { name: 'Neverla', api: 'https://neverla.web.id', domains: ['mixozia.com', 'linqmail.com', 'neverla.web.id'] }
 };
 const FOLDER_COLORS = ['#14b8a6', '#7c3aed', '#db2777', '#2563eb', '#f59e0b', '#ef4444', '#22c55e', '#e2e8f0'];
 const $ = (id) => document.getElementById(id);
@@ -236,6 +237,7 @@ async function apiFetch(provider, path, opts) {
 }
 const hydraList = (data) => (data && (data['hydra:member'] || data.member)) || [];
 async function fetchDomains(provider) {
+  if (PROVIDERS[provider].domains) return PROVIDERS[provider].domains;
   if (state.domains[provider]) return state.domains[provider];
   const data = await apiFetch(provider, '/domains');
   const list = hydraList(data).filter((d) => d.isActive !== false).map((d) => d.domain);
@@ -407,7 +409,15 @@ function normalizeListItem(inbox, item) {
   };
 }
 async function archiveDetail(inbox, base) {
-  const detail = await authFetch(inbox, '/messages/' + encodeURIComponent(base.serverId));
+  let detail;
+  if (inbox.provider === 'neverla') {
+    const d = await apiFetch('neverla', '/api/v1/message/' + encodeURIComponent(base.serverId) +
+      '?address=' + encodeURIComponent(inbox.address));
+    detail = { from: { name: d.from_name || '', address: d.from || '' }, subject: d.subject,
+      text: d.text || '', html: d.html ? [d.html] : [], attachments: d.attachments || [] };
+  } else {
+    detail = await authFetch(inbox, '/messages/' + encodeURIComponent(base.serverId));
+  }
   const html = Array.isArray(detail.html) ? detail.html : (detail.html ? [detail.html] : []);
   const rec = Object.assign({}, base, {
     fromName: (detail.from && detail.from.name) || base.fromName,
@@ -439,8 +449,18 @@ async function refreshStoredPassword(inbox) {
 async function syncInbox(inbox, opts) {
   opts = opts || {};
   const known = new Map((await dbByInbox(inbox.id)).map((m) => [m.key, m]));
-  const data = await authFetch(inbox, '/messages');
-  const items = hydraList(data);
+  let items;
+  if (inbox.provider === 'neverla') {
+    const data = await apiFetch('neverla', '/api/v1/mailbox?address=' + encodeURIComponent(inbox.address));
+    items = (data.messages || []).map((m) => ({
+      id: m.id, from: { name: m.from_name || '', address: m.from || '' },
+      subject: m.subject, intro: m.preview || '', createdAt: m.date,
+      seen: !!m.seen, hasAttachments: !!m.attachments
+    }));
+  } else {
+    const data = await authFetch(inbox, '/messages');
+    items = hydraList(data);
+  }
   const fresh = [];
   for (const item of items) {
     const base = normalizeListItem(inbox, item);
@@ -816,7 +836,7 @@ async function selectInbox(id) {
    User tidak perlu lagi hapus-buat manual berulang kali. */
 const repairedIds = new Set();
 async function repairBrokenInbox(inbox) {
-  if (!inbox || repairedIds.has(inbox.id)) return null;
+  if (!inbox || inbox.provider === 'neverla' || repairedIds.has(inbox.id)) return null;
   repairedIds.add(inbox.id);
   const domain = (inbox.address.split('@')[1] || 'euploading.com');
   for (let i = 0; i < 5; i++) {
@@ -980,7 +1000,7 @@ async function createInbox() {
       if (state.inboxes.some((i) => i.address === addr && i.provider === provider)) continue;
       try {
         const password = randomPassword();
-        const account = await apiFetch(provider, '/accounts', {
+        const account = provider === 'neverla' ? null : await apiFetch(provider, '/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ address: addr, password })
@@ -991,9 +1011,14 @@ async function createInbox() {
           token: null, tokenAt: null, folderId: null, note: '',
           createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
         };
-        await getToken(candidate);
-        candidate.token = null;
-        await getToken(candidate);
+        if (provider === 'neverla') {
+          await apiFetch('neverla', '/api/v1/mailbox?address=' + encodeURIComponent(addr));
+          candidate.pwVerifiedAt = Date.now();
+        } else {
+          await getToken(candidate);
+          candidate.token = null;
+          await getToken(candidate);
+        }
         candidate.status = 'ok'; candidate.statusMsg = '';
         candidate.lastCheckedAt = new Date().toISOString();
         inbox = candidate;
@@ -1303,8 +1328,8 @@ let accountSyncing = false;
 let accountSyncPending = false;
 let accountSyncTimer = null;
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
-const providerToServer = (p) => (p === 'mailgw' ? 'mail.gw' : 'mail.tm');
-const providerFromServer = (p) => (p === 'mail.gw' || p === 'mailgw' ? 'mailgw' : 'mailtm');
+const providerToServer = (p) => (p === 'mailgw' ? 'mail.gw' : p === 'neverla' ? 'neverla' : 'mail.tm');
+const providerFromServer = (p) => (p === 'mail.gw' || p === 'mailgw' ? 'mailgw' : p === 'neverla' ? 'neverla' : 'mailtm');
 
 function setSyncStatus(text, kind) {
   const el = $('sync-status');
