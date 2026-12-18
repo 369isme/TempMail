@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.8';
+const APP_VERSION = '1.0.9';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -1593,29 +1593,8 @@ async function syncAccount(manual) {
           providerToServer(i.provider) === sa.provider);
       if (li && li.id !== sa.id) { await remapInboxId(li.id, sa.id); li = Object.assign({}, li, { id: sa.id }); }
       const correctedAddress = (li && li.address === noDotAddress(sa.address)) ? li.address : sa.address;
-      let password = sa.password;
+      let password = (li && li.password) ? li.password : sa.password;
       let pwVerifiedAt = li ? (li.pwVerifiedAt || null) : null;
-      if (li && li.password && li.password !== sa.password) {
-        if (li.pwVerifiedAt) {
-          password = li.password;
-        } else {
-          const probe = Object.assign({}, li, { id: sa.id, address: correctedAddress });
-          try {
-            await getToken(probe);
-            password = li.password;
-            pwVerifiedAt = probe.pwVerifiedAt || Date.now();
-            li = Object.assign({}, li, { token: probe.token, accountId: probe.accountId });
-          } catch (e) {
-            if (e.status === 401 || e.status === 422) {
-              password = sa.password; /* password lokal terbukti salah */
-              pwVerifiedAt = null;
-            } else {
-              password = li.password; /* belum terbukti: jangan timpa apa pun */
-              skipUpsertIds.add(sa.id);
-            }
-          }
-        }
-      }
       const merged = Object.assign({}, li || {}, {
         id: sa.id, address: correctedAddress, password, pwVerifiedAt,
         provider: providerFromServer(sa.provider),
