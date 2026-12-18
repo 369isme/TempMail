@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -1042,7 +1042,7 @@ async function createInbox() {
         } else if (provider === 'tempio') {
           const made = await apiFetch('tempio', '/api/v3/email/new', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ min_name_length: 10, max_name_length: 10 })
+            body: JSON.stringify({ name: name, domain: domain, min_name_length: 10, max_name_length: 10 })
           });
           candidate.address = made.email;
           candidate.password = made.token;
