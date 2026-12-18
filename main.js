@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 // UI sederhana: matikan akselerasi hardware supaya tidak layar hitam
 // di PC dengan driver GPU bermasalah (terjadi di PC user 2026-12-17).
 app.disableHardwareAcceleration();
@@ -113,7 +113,7 @@ function httpsRequest(method, url, headers, body, redirects) {
   });
 }
 ipcMain.handle('bridge-api', async (_e, method, url, headersJson, body) => {
-  if (!/^https:\/\/(api\.mail\.tm|api\.mail\.gw|api\.github\.com|cwavsrbayepsydttfgpy\.supabase\.co)\//.test(String(url))) {
+  if (!/^https:\/\/(api\.mail\.tm|api\.mail\.gw|api\.github\.com|cwavsrbayepsydttfgpy\.supabase\.co|neverla\.web\.id)\//.test(String(url))) {
     throw new Error('URL API tidak diizinkan.');
   }
   let headers = {};
