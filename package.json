@@ -69,5 +69,5 @@
     "start": "electron .",
     "verify": "node scripts/verify.js"
   },
-  "version": "1.0.4"
+  "version": "1.0.5"
 }
