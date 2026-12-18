@@ -2,7 +2,7 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.0.5';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
@@ -887,7 +887,7 @@ async function openNewInbox() {
 }
 async function createInbox() {
   const provider = $('new-provider').value;
-  const username = $('new-username').value.trim().toLowerCase();
+  const username = $('new-username').value.trim().toLowerCase().replace(/\./g, '');
   const domain = $('new-domain').value;
   if (!/^[a-z0-9][a-z0-9._-]{1,40}$/.test(username)) {
     showNewError('Nama alamat hanya boleh huruf kecil, angka, titik, strip, atau garis bawah (2–41 karakter).');
@@ -914,14 +914,19 @@ async function createInbox() {
       token: null, folderId: null, note: '',
       createdAt: new Date().toISOString(), lastCheckedAt: null, status: 'unknown'
     };
-    await dbPut('inboxes', inbox);
+    /* Wajib terbukti bisa login dulu baru disimpan. Alamat yang
+       loginnya ditolak tidak boleh masuk daftar (OTP tidak akan
+       pernah kelihatan) — user diminta coba nama lain. */
     let loginError = null;
     try {
       await getToken(inbox);
       inbox.status = 'ok'; inbox.statusMsg = ''; inbox.lastCheckedAt = new Date().toISOString();
-    } catch (e) {
-      loginError = e;
-      inbox.status = 'error'; inbox.statusMsg = e.message;
+    } catch (e) { loginError = e; }
+    if (loginError) {
+      showNewError('Alamat ' + inbox.address + ' ditolak server (' + loginError.message +
+        '). Alamat ini TIDAK disimpan. Ganti nama alamatnya lalu coba lagi.');
+      btn.disabled = false; btn.textContent = 'Buat Alamat';
+      return;
     }
     await dbPut('inboxes', inbox);
     closeModal('modal-new');
@@ -1490,7 +1495,8 @@ async function syncAccount(manual) {
       if (li && li.id !== sa.id) { await remapInboxId(li.id, sa.id); li = Object.assign({}, li, { id: sa.id }); }
       const correctedAddress = (li && li.address === noDotAddress(sa.address)) ? li.address : sa.address;
       const merged = Object.assign({}, li || {}, {
-        id: sa.id, address: correctedAddress, password: sa.password,
+        id: sa.id, address: correctedAddress,
+        password: (li && li.status === 'ok' && li.password && li.password !== sa.password) ? li.password : sa.password,
         provider: providerFromServer(sa.provider),
         folderId: sa.folder_id || null, note: sa.note || '',
         token: li ? li.token : null,
