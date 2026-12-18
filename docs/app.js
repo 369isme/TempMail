@@ -2,12 +2,13 @@
 /* Temp Mail — inti aplikasi (PC Electron + HP Android WebView memakai file yang sama).
    Aturan utama: alamat & email tersimpan di IndexedDB perangkat dan TIDAK PERNAH
    dihapus sendiri oleh aplikasi. Penghapusan hanya manual oleh user. */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const UPDATE_REPO = '369isme/TempMail';
 const PROVIDERS = {
   mailtm: { name: 'Mail.tm', api: 'https://api.mail.tm' },
   mailgw: { name: 'Mail.gw', api: 'https://api.mail.gw' },
-  neverla: { name: 'Neverla', api: 'https://neverla.web.id', domains: ['mixozia.com', 'linqmail.com', 'neverla.web.id'] }
+  neverla: { name: 'Neverla', api: 'https://neverla.web.id', domains: ['mixozia.com', 'linqmail.com', 'neverla.web.id'] },
+  tempio: { name: 'Temp-Mail.io', api: 'https://api.internal.temp-mail.io' }
 };
 const FOLDER_COLORS = ['#14b8a6', '#7c3aed', '#db2777', '#2563eb', '#f59e0b', '#ef4444', '#22c55e', '#e2e8f0'];
 const $ = (id) => document.getElementById(id);
@@ -238,6 +239,10 @@ async function apiFetch(provider, path, opts) {
 const hydraList = (data) => (data && (data['hydra:member'] || data.member)) || [];
 async function fetchDomains(provider) {
   if (PROVIDERS[provider].domains) return PROVIDERS[provider].domains;
+  if (provider === 'tempio') {
+    const d = await apiFetch('tempio', '/api/v3/domains');
+    return (d.domains || []).map((x) => x.name).slice(0, 30);
+  }
   if (state.domains[provider]) return state.domains[provider];
   const data = await apiFetch(provider, '/domains');
   const list = hydraList(data).filter((d) => d.isActive !== false).map((d) => d.domain);
@@ -410,7 +415,13 @@ function normalizeListItem(inbox, item) {
 }
 async function archiveDetail(inbox, base) {
   let detail;
-  if (inbox.provider === 'neverla') {
+  if (inbox.provider === 'tempio') {
+    const list = await apiFetch('tempio', '/api/v3/email/' + encodeURIComponent(inbox.address) + '/messages',
+      { headers: { Authorization: 'Bearer ' + inbox.password } });
+    const d = (Array.isArray(list) ? list : []).find((m) => m.id === base.serverId) || {};
+    detail = { from: { name: '', address: d.from || '' }, subject: d.subject,
+      text: d.body_text || '', html: d.body_html ? [d.body_html] : [], attachments: [] };
+  } else if (inbox.provider === 'neverla') {
     const d = await apiFetch('neverla', '/api/v1/message/' + encodeURIComponent(base.serverId) +
       '?address=' + encodeURIComponent(inbox.address));
     detail = { from: { name: d.from_name || '', address: d.from || '' }, subject: d.subject,
@@ -450,7 +461,16 @@ async function syncInbox(inbox, opts) {
   opts = opts || {};
   const known = new Map((await dbByInbox(inbox.id)).map((m) => [m.key, m]));
   let items;
-  if (inbox.provider === 'neverla') {
+  if (inbox.provider === 'tempio') {
+    const data = await apiFetch('tempio', '/api/v3/email/' + encodeURIComponent(inbox.address) + '/messages',
+      { headers: { Authorization: 'Bearer ' + inbox.password } });
+    items = (Array.isArray(data) ? data : []).map((m) => ({
+      id: m.id, from: { name: '', address: m.from || '' },
+      subject: m.subject, intro: (m.body_text || '').slice(0, 120),
+      createdAt: m.created_at || m.date || new Date().toISOString(),
+      seen: false, hasAttachments: false
+    }));
+  } else if (inbox.provider === 'neverla') {
     const data = await apiFetch('neverla', '/api/v1/mailbox?address=' + encodeURIComponent(inbox.address));
     items = (data.messages || []).map((m) => ({
       id: m.id, from: { name: m.from_name || '', address: m.from || '' },
@@ -836,7 +856,7 @@ async function selectInbox(id) {
    User tidak perlu lagi hapus-buat manual berulang kali. */
 const repairedIds = new Set();
 async function repairBrokenInbox(inbox) {
-  if (!inbox || inbox.provider === 'neverla' || repairedIds.has(inbox.id)) return null;
+  if (!inbox || (inbox.provider === 'neverla' || inbox.provider === 'tempio') || repairedIds.has(inbox.id)) return null;
   repairedIds.add(inbox.id);
   const domain = (inbox.address.split('@')[1] || 'euploading.com');
   for (let i = 0; i < 5; i++) {
@@ -1000,7 +1020,7 @@ async function createInbox() {
       if (state.inboxes.some((i) => i.address === addr && i.provider === provider)) continue;
       try {
         const password = randomPassword();
-        const account = provider === 'neverla' ? null : await apiFetch(provider, '/accounts', {
+        const account = (provider === 'neverla' || provider === 'tempio') ? null : await apiFetch(provider, '/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ address: addr, password })
@@ -1013,6 +1033,14 @@ async function createInbox() {
         };
         if (provider === 'neverla') {
           await apiFetch('neverla', '/api/v1/mailbox?address=' + encodeURIComponent(addr));
+          candidate.pwVerifiedAt = Date.now();
+        } else if (provider === 'tempio') {
+          const made = await apiFetch('tempio', '/api/v3/email/new', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ min_name_length: 10, max_name_length: 10 })
+          });
+          candidate.address = made.email;
+          candidate.password = made.token;
           candidate.pwVerifiedAt = Date.now();
         } else {
           await getToken(candidate);
@@ -1328,8 +1356,8 @@ let accountSyncing = false;
 let accountSyncPending = false;
 let accountSyncTimer = null;
 const isUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || ''));
-const providerToServer = (p) => (p === 'mailgw' ? 'mail.gw' : p === 'neverla' ? 'neverla' : 'mail.tm');
-const providerFromServer = (p) => (p === 'mail.gw' || p === 'mailgw' ? 'mailgw' : p === 'neverla' ? 'neverla' : 'mailtm');
+const providerToServer = (p) => (p === 'mailgw' ? 'mail.gw' : p === 'neverla' ? 'neverla' : p === 'tempio' ? 'tempio' : 'mail.tm');
+const providerFromServer = (p) => (p === 'mail.gw' || p === 'mailgw' ? 'mailgw' : p === 'neverla' ? 'neverla' : p === 'tempio' ? 'tempio' : 'mailtm');
 
 function setSyncStatus(text, kind) {
   const el = $('sync-status');
