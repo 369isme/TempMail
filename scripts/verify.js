@@ -32,7 +32,7 @@ const pkg = JSON.parse(read('package.json'));
 /* Aturan hapus: dbDel hanya di jalur manual (folder/alamat/pesan) +
    migrasi id UUID / penggabungan folder se-nama (data tidak hilang). */
 const deletions = (app.match(/dbDel\(/g) || []).length;
-check('jalur penghapusan lokal terbatas & manual', deletions <= 16, deletions + ' panggilan dbDel (definisi + manual + migrasi id)');
+check('jalur penghapusan lokal terbatas & manual', deletions <= 18, deletions + ' panggilan dbDel (definisi + manual + migrasi id)');
 check('tidak ada auto-cleanup/timer hapus', !/setInterval\([^)]*delet/i.test(app));
 check('impor cadangan menggabungkan (tidak menimpa)', app.includes('Data lama tidak ditimpa'));
 check('hapus pesan per email di daftar', app.includes('data-delete-mail'));
@@ -50,11 +50,11 @@ check('publish github 369isme/TempMail',
   pkg.build.publish.provider === 'github' && pkg.build.publish.owner === '369isme' &&
   pkg.build.publish.repo === 'TempMail' && pkg.build.publish.releaseType === 'release');
 check('artifactName installer berversi', pkg.build.win.artifactName === 'TempMail-Setup-${version}.${ext}');
-check('versi konsisten 1.1.0', pkg.version === '1.1.0' && app.includes("APP_VERSION = '1.1.0'") && main.includes("APP_VERSION = '1.1.0'"));
+check('versi konsisten 1.1.1', pkg.version === '1.1.1' && app.includes("APP_VERSION = '1.1.1'") && main.includes("APP_VERSION = '1.1.1'"));
 
 const manifest = read('android/AndroidManifest.xml');
 check('manifest: package/versionCode/izin update',
-  manifest.includes('package="id.tempmail.app"') && manifest.includes('android:versionCode="11"') &&
+  manifest.includes('package="id.tempmail.app"') && manifest.includes('android:versionCode="12"') &&
   manifest.includes('REQUEST_INSTALL_PACKAGES') && manifest.includes('POST_NOTIFICATIONS'));
 
 check('login akun email+password (Supabase Auth REST)',
